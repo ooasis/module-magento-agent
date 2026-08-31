@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <ucp_agent>
+            <general>
+                <enabled>0</enabled>
+                <strict_signatures>0</strict_signatures>
+            </general>
+        </ucp_agent>
+        <payment>
+            <ucp_agent>
+                <active>1</active>
+                <model>UcpAgentPaymentFacade</model>
+                <title>UCP Agent Payment</title>
+                <order_status>processing</order_status>
+                <payment_action>order</payment_action>
+                <group>offline</group>
+                <is_offline>1</is_offline>
+                <can_use_checkout>0</can_use_checkout>
+                <can_use_internal>0</can_use_internal>
+            </ucp_agent>
+        </payment>
+    </default>
+</config>

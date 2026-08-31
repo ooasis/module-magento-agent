@@ -1,0 +1,21 @@
+{
+    "name": "ooasis-ucp-php-sdk/module-magento-agent",
+    "description": "UCP agentic commerce endpoints for Magento 2 / Adobe Commerce — self-hosted, RFC 9421 signatures, real checkout sessions",
+    "type": "magento2-module",
+    "license": "MIT",
+    "require": {
+        "php": "^8.1",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-sodium": "*"
+    },
+    "autoload": {
+        "files": [
+            "registration.php",
+            "Lib/rfc9421.php"
+        ],
+        "psr-4": {
+            "Ucp\\Agent\\": ""
+        }
+    }
+}

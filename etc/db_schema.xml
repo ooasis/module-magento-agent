@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="ucp_agent_session" resource="default" engine="innodb" comment="UCP checkout session documents">
+        <column xsi:type="varchar" name="id" length="64" nullable="false" comment="Session id"/>
+        <column xsi:type="longtext" name="doc" nullable="false" comment="UCP-shaped session document (JSON)"/>
+        <column xsi:type="datetime" name="updated_at" nullable="false" comment="Last update"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="id"/>
+        </constraint>
+    </table>
+    <table name="ucp_agent_idempotency" resource="default" engine="innodb" comment="UCP idempotency records">
+        <column xsi:type="varchar" name="idem_key" length="191" nullable="false" comment="Idempotency key"/>
+        <column xsi:type="varchar" name="request_hash" length="64" nullable="false" comment="Request hash"/>
+        <column xsi:type="smallint" name="response_status" unsigned="true" nullable="false" comment="Stored HTTP status"/>
+        <column xsi:type="longtext" name="response_body" nullable="false" comment="Stored response body (JSON)"/>
+        <column xsi:type="datetime" name="created_at" nullable="false" comment="Creation time"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="idem_key"/>
+        </constraint>
+    </table>
+</schema>
