@@ -148,7 +148,7 @@ class Profile
         if (!$this->config->simulationSecret() && !SsrfGuard::isPublicUrl($url)) {
             return null;
         }
-        $cacheKey = 'ucp_agent_profile_' . md5($url);
+        $cacheKey = 'ucp_agent_profile_' . hash('sha256', $url);
         $cached = $this->cache->load($cacheKey);
         if ($cached) {
             return json_decode($cached, true);

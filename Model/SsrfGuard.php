@@ -8,7 +8,7 @@ namespace Ucp\Agent\Model;
  * Guards outbound requests to attacker-influenced URLs (platform profile
  * fetches, order webhooks) against SSRF into private/internal networks.
  */
-final class SsrfGuard
+class SsrfGuard
 {
     public static function isPublicUrl(string $url): bool
     {
