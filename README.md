@@ -16,7 +16,7 @@ Magento Open Source 2.4.7.
 - **Real orders** — completed agent checkouts become real Magento orders
   through the quote pipeline, under a dedicated "UCP Agent Payment" method.
 
-Module: `Ucp_Agent` · Package: `ooasis-ucp-php-sdk/module-magento-agent`
+Module: `Ucp_Agent` · Package: `ooasis/module-magento-agent`
 Requires PHP 8.1+ (`ext-openssl`, `ext-sodium`), Magento Open Source 2.4.6+.
 Should work on Adobe Commerce (not yet certified).
 
@@ -35,7 +35,7 @@ Should work on Adobe Commerce (not yet certified).
 ## Install
 
 ```bash
-composer require ooasis-ucp-php-sdk/module-magento-agent
+composer require ooasis/module-magento-agent
 bin/magento module:enable Ucp_Agent
 bin/magento setup:upgrade
 ```

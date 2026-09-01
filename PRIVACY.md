@@ -3,7 +3,7 @@
 **Effective date:** August 31, 2026
 **Developer:** ooasis (independent developer, "we", "us")
 **Applies to:** the "UCP Agent" extension for Magento Open Source / Adobe
-Commerce (`ooasis-ucp-php-sdk/module-magento-agent`), distributed via the
+Commerce (`ooasis/module-magento-agent`), distributed via the
 Adobe Commerce Marketplace, Packagist, and GitHub.
 
 ## The short version
