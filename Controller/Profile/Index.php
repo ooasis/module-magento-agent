@@ -15,6 +15,13 @@ use Ucp\Agent\Model\Profile;
  */
 class Index implements HttpGetActionInterface
 {
+    /**
+     * Inject profile endpoint dependencies.
+     *
+     * @param JsonFactory $jsonFactory
+     * @param Config $config
+     * @param Profile $profile
+     */
     public function __construct(
         private readonly JsonFactory $jsonFactory,
         private readonly Config $config,
@@ -22,6 +29,11 @@ class Index implements HttpGetActionInterface
     ) {
     }
 
+    /**
+     * Return the merchant business profile, or 404 when the module is disabled.
+     *
+     * @return Json
+     */
     public function execute(): Json
     {
         $result = $this->jsonFactory->create();

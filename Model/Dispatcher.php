@@ -15,6 +15,15 @@ use Ucp\Agent\Lib\SignatureException;
  */
 class Dispatcher
 {
+    /**
+     * Wire the dispatch pipeline dependencies.
+     *
+     * @param Config $config
+     * @param Profile $profile
+     * @param Idempotency $idempotency
+     * @param Checkout $checkout
+     * @param Orders $orders
+     */
     public function __construct(
         private readonly Config $config,
         private readonly Profile $profile,
@@ -24,37 +33,18 @@ class Dispatcher
     ) {
     }
 
-    /** @return array{0: int, 1: array} [http status, body] */
+    /**
+     * Run a UCP operation, converting any failure into a UCP error envelope.
+     *
+     * @param string $op
+     * @param HttpRequest $request
+     * @param string|null $id
+     * @return array{0: int, 1: array} [http status, body]
+     */
     public function dispatch(string $op, HttpRequest $request, ?string $id): array
     {
         try {
-            if (!$this->config->isEnabled()) {
-                throw new UcpError(404, 'RESOURCE_NOT_FOUND', 'UCP is not enabled on this store');
-            }
-            $ucpAgent = (string) $request->getHeader('ucp-agent');
-            $this->checkVersion($ucpAgent);
-            $this->verifySignatureIfPresent($request);
-            $mutating = !str_starts_with($op, 'get_');
-            $successStatus = $op === 'create_checkout' ? 201 : 200;
-
-            if ($mutating && $op !== 'update_order') {
-                $idemKey = (string) $request->getHeader('idempotency-key');
-                if (!$idemKey) {
-                    throw new UcpError(422, 'INVALID_REQUEST', 'Idempotency-Key header is required');
-                }
-                $hash = $this->idempotency->hash($op, $id, (string) $request->getContent());
-                $stored = $this->idempotency->check($idemKey, $hash);
-                if ($stored !== null) {
-                    if (isset($stored['conflict'])) {
-                        throw new UcpError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key reused with different parameters');
-                    }
-                    return [$stored['status'], $stored['body']];
-                }
-                $body = $this->execute($op, $request, $id);
-                $this->idempotency->store($idemKey, $hash, $successStatus, $body);
-                return [$successStatus, $body];
-            }
-            return [$successStatus, $this->execute($op, $request, $id)];
+            return $this->run($op, $request, $id);
         } catch (UcpError $e) {
             return $this->error($e);
         } catch (\Throwable $e) {
@@ -62,6 +52,60 @@ class Dispatcher
         }
     }
 
+    /**
+     * The dispatch pipeline.
+     *
+     * Enablement, version negotiation, signature verification, idempotency
+     * replay/conflict, then the operation itself.
+     *
+     * @param string $op
+     * @param HttpRequest $request
+     * @param string|null $id
+     * @return array{0: int, 1: array} [http status, body]
+     */
+    private function run(string $op, HttpRequest $request, ?string $id): array
+    {
+        if (!$this->config->isEnabled()) {
+            throw new UcpError(404, 'RESOURCE_NOT_FOUND', 'UCP is not enabled on this store');
+        }
+        $ucpAgent = (string) $request->getHeader('ucp-agent');
+        $this->checkVersion($ucpAgent);
+        $this->verifySignatureIfPresent($request);
+        $mutating = !str_starts_with($op, 'get_');
+        $successStatus = $op === 'create_checkout' ? 201 : 200;
+
+        if ($mutating && $op !== 'update_order') {
+            $idemKey = (string) $request->getHeader('idempotency-key');
+            if (!$idemKey) {
+                throw new UcpError(422, 'INVALID_REQUEST', 'Idempotency-Key header is required');
+            }
+            $hash = $this->idempotency->hash($op, $id, (string) $request->getContent());
+            $stored = $this->idempotency->check($idemKey, $hash);
+            if ($stored !== null) {
+                if (isset($stored['conflict'])) {
+                    throw new UcpError(
+                        409,
+                        'IDEMPOTENCY_CONFLICT',
+                        'Idempotency key reused with different parameters'
+                    );
+                }
+                return [$stored['status'], $stored['body']];
+            }
+            $body = $this->execute($op, $request, $id);
+            $this->idempotency->store($idemKey, $hash, $successStatus, $body);
+            return [$successStatus, $body];
+        }
+        return [$successStatus, $this->execute($op, $request, $id)];
+    }
+
+    /**
+     * Route the operation to its checkout/order handler with the decoded JSON body.
+     *
+     * @param string $op
+     * @param HttpRequest $request
+     * @param string|null $id
+     * @return array
+     */
     private function execute(string $op, HttpRequest $request, ?string $id): array
     {
         $json = json_decode((string) $request->getContent(), true);
@@ -80,6 +124,12 @@ class Dispatcher
         };
     }
 
+    /**
+     * Require line_items or cart_id in a create_checkout body.
+     *
+     * @param array $json
+     * @return array
+     */
     private function requireItems(array $json): array
     {
         if (empty($json['line_items']) && empty($json['cart_id'])) {
@@ -88,6 +138,12 @@ class Dispatcher
         return $json;
     }
 
+    /**
+     * Require the payment object in a complete_checkout body.
+     *
+     * @param array $json
+     * @return array
+     */
     private function requirePayment(array $json): array
     {
         if (!isset($json['payment'])) {
@@ -96,7 +152,12 @@ class Dispatcher
         return $json;
     }
 
-    /** Date-based version negotiation from the UCP-Agent header. */
+    /**
+     * Date-based version negotiation from the UCP-Agent header.
+     *
+     * @param string $ucpAgent
+     * @return void
+     */
     private function checkVersion(string $ucpAgent): void
     {
         if (!$ucpAgent || !preg_match('/(?:^|;)\s*version=(?:"([^"]+)"|([^;]+))/i', $ucpAgent, $m)) {
@@ -107,15 +168,22 @@ class Dispatcher
             throw new UcpError(422, 'VERSION_INVALID_FORMAT', 'Invalid UCP version format: ' . $version);
         }
         if ($version > Profile::VERSION) {
-            throw new UcpError(422, 'VERSION_UNSUPPORTED',
-                "Version $version is not supported. This merchant implements version " . Profile::VERSION . '.');
+            throw new UcpError(
+                422,
+                'VERSION_UNSUPPORTED',
+                "Version $version is not supported. This merchant implements version " . Profile::VERSION . '.'
+            );
         }
     }
 
     /**
-     * RFC 9421 verification of inbound requests — enforced only when the request
-     * carries signature headers (the spec permits unsigned requests with
-     * alternative auth; strict mode is the admin toggle).
+     * RFC 9421 verification of inbound requests.
+     *
+     * Enforced only when the request carries signature headers (the spec permits
+     * unsigned requests with alternative auth; strict mode is the admin toggle).
+     *
+     * @param HttpRequest $request
+     * @return void
      */
     private function verifySignatureIfPresent(HttpRequest $request): void
     {
@@ -136,13 +204,13 @@ class Dispatcher
         foreach ($request->getHeaders() as $header) {
             $headers[strtolower($header->getFieldName())] = $header->getFieldValue();
         }
-        $uriParts = parse_url($request->getRequestUri()) ?: [];
+        $uri = $request->getUri();
         try {
             Rfc9421::verifyRestRequest([
                 'method'    => $request->getMethod(),
                 'authority' => $request->getHttpHost(),
-                'path'      => $uriParts['path'] ?? '/',
-                'query'     => $uriParts['query'] ?? '',
+                'path'      => (string) $uri->getPath() ?: '/',
+                'query'     => (string) $uri->getQuery(),
                 'body'      => (string) $request->getContent() ?: null,
                 'headers'   => $headers,
             ], $keys);
@@ -152,7 +220,12 @@ class Dispatcher
         }
     }
 
-    /** @return array{0: int, 1: array} */
+    /**
+     * Convert a UcpError into [http status, UCP error envelope body].
+     *
+     * @param UcpError $e
+     * @return array{0: int, 1: array}
+     */
     private function error(UcpError $e): array
     {
         return [$e->http, [

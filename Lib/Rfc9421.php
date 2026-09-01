@@ -31,11 +31,23 @@ class Rfc9421
     // Encoding helpers
     // -----------------------------------------------------------------------
 
+    /**
+     * Base64url-encode without padding.
+     *
+     * @param string $bin
+     * @return string
+     */
     public static function b64urlEncode(string $bin): string
     {
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
     }
 
+    /**
+     * Base64url-decode, throwing on malformed input.
+     *
+     * @param string $s
+     * @return string
+     */
     public static function b64urlDecode(string $s): string
     {
         $bin = base64_decode(strtr($s, '-_', '+/'), true);
@@ -47,6 +59,10 @@ class Rfc9421
 
     /**
      * DER ECDSA-Sig-Value -> fixed-width r||s (P1363). $w = per-integer width in bytes.
+     *
+     * @param string $der
+     * @param int $w
+     * @return string
      */
     public static function ecdsaDerToP1363(string $der, int $w): string
     {
@@ -74,6 +90,10 @@ class Rfc9421
 
     /**
      * Fixed-width r||s (P1363) -> DER ECDSA-Sig-Value (for openssl_verify).
+     *
+     * @param string $p1363
+     * @param int $w
+     * @return string
      */
     public static function ecdsaP1363ToDer(string $p1363, int $w): string
     {
@@ -101,15 +121,20 @@ class Rfc9421
     // -----------------------------------------------------------------------
 
     /**
-     * EC JWK -> PEM SubjectPublicKeyInfo. Only kty/crv/x/y are required (spec:
-     * alg and use are optional and MUST NOT cause rejection).
+     * EC JWK -> PEM SubjectPublicKeyInfo.
+     *
+     * Only kty/crv/x/y are required (spec: alg and use are optional and MUST NOT cause rejection).
+     *
+     * @param array $jwk
+     * @return string
      */
     public static function ecJwkToPem(array $jwk): string
     {
         $crv = $jwk['crv'] ?? '';
         // DER SPKI prefix: SEQUENCE( SEQUENCE(OID ecPublicKey, OID curve), BIT STRING )
         $oids = [
-            'P-256' => "\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00",
+            'P-256' => "\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"
+                . "\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00",
             'P-384' => "\x30\x76\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x22\x03\x62\x00",
         ];
         if (!isset($oids[$crv])) {
@@ -119,10 +144,18 @@ class Rfc9421
         $x = str_pad(self::b64urlDecode($jwk['x']), $w, "\x00", STR_PAD_LEFT);
         $y = str_pad(self::b64urlDecode($jwk['y']), $w, "\x00", STR_PAD_LEFT);
         $der = $oids[$crv] . "\x04" . $x . $y; // 0x04 = uncompressed point
-        return "-----BEGIN PUBLIC KEY-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END PUBLIC KEY-----\n";
+        return "-----BEGIN PUBLIC KEY-----\n"
+            . chunk_split(base64_encode($der), 64, "\n")
+            . "-----END PUBLIC KEY-----\n";
     }
 
-    /** Export the public half of an openssl EC key as a JWK. */
+    /**
+     * Export the public half of an openssl EC key as a JWK.
+     *
+     * @param \OpenSSLAsymmetricKey $key
+     * @param string $kid
+     * @return array
+     */
     public static function ecPemToJwk(\OpenSSLAsymmetricKey $key, string $kid): array
     {
         $d = openssl_pkey_get_details($key);
@@ -135,8 +168,13 @@ class Rfc9421
     }
 
     /**
-     * True if this verifier can use the key. Per spec, unsupported kty/crv must
-     * skip the key, never reject the key set. use:"enc" / key_ops w/o "verify" skipped too.
+     * True if this verifier can use the key.
+     *
+     * Per spec, unsupported kty/crv must skip the key, never reject the key set.
+     * use:"enc" / key_ops w/o "verify" skipped too.
+     *
+     * @param array $jwk
+     * @return bool
      */
     public static function keyUsableForVerify(array $jwk): bool
     {
@@ -157,6 +195,12 @@ class Rfc9421
     // RFC 9530 Content-Digest
     // -----------------------------------------------------------------------
 
+    /**
+     * RFC 9530 Content-Digest header value (sha-256 over raw body bytes).
+     *
+     * @param string $body
+     * @return string
+     */
     public static function contentDigest(string $body): string
     {
         return 'sha-256=:' . base64_encode(hash('sha256', $body, true)) . ':';
@@ -172,6 +216,12 @@ class Rfc9421
      * $headers: lowercase-name => value (already combined per RFC 9110 if multi-valued).
      * $params: the raw serialized signature params (everything after the component list
      * in Signature-Input, e.g. ';keyid="k1";created=123') — signed verbatim.
+     *
+     * @param array $components
+     * @param array $ctx
+     * @param array $headers
+     * @param string $params
+     * @return string
      */
     public static function signatureBase(array $components, array $ctx, array $headers, string $params): string
     {
@@ -185,7 +235,9 @@ class Rfc9421
                 '@status' => (string)$ctx['status'],
                 default => str_starts_with($c, '@')
                     ? throw new SignatureException('signature_invalid', "unsupported derived component $c")
-                    : trim($headers[$c] ?? throw new SignatureException('signature_invalid', "missing signed header $c")),
+                    : trim(
+                        $headers[$c] ?? throw new SignatureException('signature_invalid', "missing signed header $c")
+                    ),
             };
             $lines[] = "\"$c\": $value";
         }
@@ -202,6 +254,9 @@ class Rfc9421
      * Parse 'sig1=("@method" "@path");keyid="k";created=1;tag="x"' into
      * [label, components[], params-string, params-map]. Single signature only.
      * ponytail: no §2.1.2 ;key= component params, no multi-signature — first label wins.
+     *
+     * @param string $header
+     * @return array
      */
     public static function parseSignatureInput(string $header): array
     {
@@ -219,7 +274,13 @@ class Rfc9421
         return [$label, $cm[1], rtrim($params), $pmap];
     }
 
-    /** Parse 'sig1=:base64:' -> raw signature bytes. */
+    /**
+     * Parse 'sig1=:base64:' -> raw signature bytes.
+     *
+     * @param string $header
+     * @param string $label
+     * @return string
+     */
     public static function parseSignatureHeader(string $header, string $label): string
     {
         if (!preg_match('/' . preg_quote($label, '/') . '=:([A-Za-z0-9+\/=]+):/', $header, $m)) {
@@ -236,6 +297,13 @@ class Rfc9421
     // Sign / verify primitives (alg from JWK kty/crv, per spec — never from `alg` param)
     // -----------------------------------------------------------------------
 
+    /**
+     * Sign a signature base string with a private key (Ed25519 or EC).
+     *
+     * @param string $base
+     * @param array $privateKey
+     * @return string
+     */
     public static function signBase(string $base, array $privateKey): string
     {
         if ($privateKey['kty'] === 'OKP') {
@@ -248,6 +316,14 @@ class Rfc9421
         return self::ecdsaDerToP1363($der, $w); // spec: raw r||s, NOT DER
     }
 
+    /**
+     * Verify a signature over a base string against a JWK public key.
+     *
+     * @param string $base
+     * @param string $sig
+     * @param array $jwk
+     * @return bool
+     */
     public static function verifyBase(string $base, string $sig, array $jwk): bool
     {
         if (($jwk['kty'] ?? '') === 'OKP') {
@@ -270,6 +346,11 @@ class Rfc9421
      * Sign a REST request. Returns the headers to attach.
      * $req: method, authority, path, query?, body?, headers (lowercase map, e.g. ucp-agent,
      * idempotency-key, content-type).
+     *
+     * @param array $req
+     * @param array $privateKey
+     * @param string $kid
+     * @return array
      */
     public static function signRestRequest(array $req, array $privateKey, string $kid): array
     {
@@ -300,7 +381,16 @@ class Rfc9421
         return $out;
     }
 
-    /** Sign a REST response (@status instead of @method). */
+    /**
+     * Sign a REST response (@status instead of @method).
+     *
+     * @param int $status
+     * @param string|null $body
+     * @param string $contentType
+     * @param array $privateKey
+     * @param string $kid
+     * @return array
+     */
     public static function signRestResponse(
         int $status,
         ?string $body,
@@ -325,9 +415,15 @@ class Rfc9421
     }
 
     /**
-     * verifyRestRequest per the spec. $keySet is the signer's published keys[]
-     * (already fetched from the profile named in UCP-Agent — profile fetching is
-     * out of scope here). Throws SignatureException with a spec reason.
+     * VerifyRestRequest per the spec.
+     *
+     * $keySet is the signer's published keys[] (already fetched from the profile named
+     * in UCP-Agent — profile fetching is out of scope here). Throws SignatureException
+     * with a spec reason.
+     *
+     * @param array $req
+     * @param array $keySet
+     * @return void
      */
     public static function verifyRestRequest(array $req, array $keySet): void
     {
@@ -393,7 +489,15 @@ class Rfc9421
         }
     }
 
-    /** verifyRestResponse per the spec (@status; body must be covered if present). */
+    /**
+     * VerifyRestResponse per the spec (@status; body must be covered if present).
+     *
+     * @param int $status
+     * @param string|null $body
+     * @param array $headers
+     * @param array $keySet
+     * @return void
+     */
     public static function verifyRestResponse(int $status, ?string $body, array $headers, array $keySet): void
     {
         if (!isset($headers['signature-input'], $headers['signature'])) {

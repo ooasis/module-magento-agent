@@ -15,14 +15,25 @@ class Idempotency
 {
     private const TABLE = 'ucp_agent_idempotency';
 
+    /**
+     * Wire the database connection dependency.
+     *
+     * @param ResourceConnection $resource
+     */
     public function __construct(
         private readonly ResourceConnection $resource,
     ) {
     }
 
     /**
+     * Look up a previously seen idempotency key.
+     *
      * Returns ['status' => int, 'body' => array] to replay, ['conflict' => true]
      * on hash mismatch, or null when the key is new.
+     *
+     * @param string $key
+     * @param string $hash
+     * @return array|null
      */
     public function check(string $key, string $hash): ?array
     {
@@ -40,6 +51,15 @@ class Idempotency
         return ['status' => (int) $row['response_status'], 'body' => json_decode($row['response_body'], true)];
     }
 
+    /**
+     * Persist the response to replay for an idempotency key.
+     *
+     * @param string $key
+     * @param string $hash
+     * @param int $status
+     * @param array $body
+     * @return void
+     */
     public function store(string $key, string $hash, int $status, array $body): void
     {
         $this->resource->getConnection()->insertOnDuplicate(
@@ -56,6 +76,14 @@ class Idempotency
         // ponytail: no purge job — add a cron deleting rows older than 48h when the table grows.
     }
 
+    /**
+     * Request hash over operation, resource id, and raw body for conflict detection.
+     *
+     * @param string $operation
+     * @param string|null $resourceId
+     * @param string $rawBody
+     * @return string
+     */
     public function hash(string $operation, ?string $resourceId, string $rawBody): string
     {
         return hash('sha256', $operation . '|' . ($resourceId ?? '') . '|' . hash('sha256', $rawBody));

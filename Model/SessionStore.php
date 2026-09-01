@@ -13,11 +13,22 @@ class SessionStore
 {
     private const TABLE = 'ucp_agent_session';
 
+    /**
+     * Wire the database connection dependency.
+     *
+     * @param ResourceConnection $resource
+     */
     public function __construct(
         private readonly ResourceConnection $resource,
     ) {
     }
 
+    /**
+     * Load a session document by id, or null when absent.
+     *
+     * @param string $id
+     * @return array|null
+     */
     public function get(string $id): ?array
     {
         $connection = $this->resource->getConnection();
@@ -29,6 +40,13 @@ class SessionStore
         return $doc ? json_decode((string) $doc, true) : null;
     }
 
+    /**
+     * Insert or update a session document.
+     *
+     * @param string $id
+     * @param array $doc
+     * @return void
+     */
     public function save(string $id, array $doc): void
     {
         $this->resource->getConnection()->insertOnDuplicate(

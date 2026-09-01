@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ucp\Agent\Model;
 
+use Laminas\Uri\UriFactory;
 use Magento\Framework\HTTP\ClientFactory;
 use Magento\Store\Model\StoreManagerInterface;
 
@@ -19,6 +20,13 @@ use Magento\Store\Model\StoreManagerInterface;
  */
 class Payments
 {
+    /**
+     * Wire config, HTTP client factory, and store manager dependencies.
+     *
+     * @param Config $config
+     * @param ClientFactory $httpClientFactory
+     * @param StoreManagerInterface $storeManager
+     */
     public function __construct(
         private readonly Config $config,
         private readonly ClientFactory $httpClientFactory,
@@ -26,7 +34,14 @@ class Payments
     ) {
     }
 
-    /** Charge an instrument. Returns a PSP transaction id, or null (mock). Throws UcpError. */
+    /**
+     * Charge an instrument. Returns a PSP transaction id, or null (mock). Throws UcpError.
+     *
+     * @param array $instrument
+     * @param int $amount
+     * @param string $currency
+     * @return string|null
+     */
     public function charge(array $instrument, int $amount, string $currency): ?string
     {
         $cred = $instrument['credential'] ?? [];
@@ -50,6 +65,12 @@ class Payments
         throw new UcpError(400, 'INVALID_REQUEST', 'Unknown payment handler ' . ($instrument['handler_id'] ?? ''));
     }
 
+    /**
+     * Mock handler token semantics: success, insufficient funds, fraud, unknown.
+     *
+     * @param array $cred
+     * @return void
+     */
     private function chargeMock(array $cred): void
     {
         if (($cred['type'] ?? '') === 'card') {
@@ -57,19 +78,36 @@ class Payments
         }
         match ($cred['token'] ?? '') {
             'success_token' => null,
-            'fail_token'    => throw new UcpError(402, 'INSUFFICIENT_FUNDS', 'Payment Failed: Insufficient Funds (Mock)'),
+            'fail_token'    => throw new UcpError(
+                402,
+                'INSUFFICIENT_FUNDS',
+                'Payment Failed: Insufficient Funds (Mock)'
+            ),
             'fraud_token'   => throw new UcpError(403, 'FRAUD_DETECTED', 'Payment Failed: Fraud Detected (Mock)'),
             default         => throw new UcpError(402, 'UNKNOWN_TOKEN', 'Payment Failed: Unknown Token (Mock)'),
         };
     }
 
-    /** GPay tokenizationData.token for gateway=stripe is a JSON Stripe Token object (or a bare tok_). */
+    /**
+     * GPay tokenizationData.token for gateway=stripe is a JSON Stripe Token object (or a bare tok_).
+     *
+     * @param string $token
+     * @return string
+     */
     private function gpayStripeToken(string $token): string
     {
         $parsed = json_decode($token, true);
         return is_array($parsed) && isset($parsed['id']) ? $parsed['id'] : $token;
     }
 
+    /**
+     * Create and confirm a Stripe PaymentIntent for the amount.
+     *
+     * @param array $params
+     * @param int $amount
+     * @param string $currency
+     * @return string
+     */
     private function chargeStripe(array $params, int $amount, string $currency): string
     {
         $params += [
@@ -83,7 +121,16 @@ class Payments
         return $this->mapStripeResponse($http, $body);
     }
 
-    /** Form-encoded POST to Stripe. Returns [http_code, decoded_body] when $raw, else the body (throwing on any error). */
+    /**
+     * Form-encoded POST to Stripe.
+     *
+     * Returns [http_code, decoded_body] when $raw, else the body (throwing on any error).
+     *
+     * @param string $path
+     * @param array $params
+     * @param bool $raw
+     * @return array
+     */
     private function stripeRequest(string $path, array $params, bool $raw = false): array
     {
         $key = $this->config->stripeSecretKey();
@@ -110,7 +157,13 @@ class Payments
         return $body;
     }
 
-    /** Split out so decline mapping is unit-testable without a network. */
+    /**
+     * Split out so decline mapping is unit-testable without a network.
+     *
+     * @param int $http
+     * @param array $body
+     * @return string
+     */
     public function mapStripeResponse(int $http, array $body): string
     {
         if ($http < 400 && isset($body['id'])) {
@@ -118,19 +171,31 @@ class Payments
             if (in_array($status, ['succeeded', 'processing', 'requires_capture'], true)) {
                 return $body['id'];
             }
-            throw new UcpError(402, 'PAYMENT_DECLINED',
-                'Payment not completed: intent status ' . $status, 'requires_buyer_input');
+            throw new UcpError(
+                402,
+                'PAYMENT_DECLINED',
+                'Payment not completed: intent status ' . $status,
+                'requires_buyer_input'
+            );
         }
         $err = $body['error'] ?? [];
         if (($err['type'] ?? '') === 'card_error') {
             $reason = $err['decline_code'] ?? $err['code'] ?? 'card_declined';
-            throw new UcpError(402, 'PAYMENT_DECLINED',
-                'Payment declined: ' . $reason . ' — ' . ($err['message'] ?? ''), 'requires_buyer_input');
+            throw new UcpError(
+                402,
+                'PAYMENT_DECLINED',
+                'Payment declined: ' . $reason . ' — ' . ($err['message'] ?? ''),
+                'requires_buyer_input'
+            );
         }
         throw new UcpError(502, 'PAYMENT_FAILED', 'Payment processor error: ' . ($err['message'] ?? "HTTP $http"));
     }
 
-    /** payment_handlers map for the UCP business profile and checkout response envelope. */
+    /**
+     * The payment_handlers map for the UCP business profile and checkout response envelope.
+     *
+     * @return array
+     */
     public function ucpHandlers(): array
     {
         $handlers = [];
@@ -156,14 +221,16 @@ class Payments
                 'version'            => Profile::VERSION,
                 'spec'               => 'https://developers.google.com/merchant/ucp/guides/google-pay-payment-handler',
                 'config_schema'      => 'https://pay.google.com/gp/p/ucp/' . Profile::VERSION . '/schemas/config.json',
-                'instrument_schemas' => ['https://pay.google.com/gp/p/ucp/' . Profile::VERSION . '/schemas/card_payment_instrument.json'],
+                'instrument_schemas' => [
+                    'https://pay.google.com/gp/p/ucp/' . Profile::VERSION . '/schemas/card_payment_instrument.json',
+                ],
                 'config'             => [
                     'api_version'       => 2,
                     'api_version_minor' => 0,
                     'merchant_info'     => [
                         'merchant_name'   => $store->getFrontendName(),
                         'merchant_id'     => 'TEST',
-                        'merchant_origin' => parse_url($store->getBaseUrl(), PHP_URL_HOST),
+                        'merchant_origin' => UriFactory::factory($store->getBaseUrl())->getHost(),
                     ],
                     'allowed_payment_methods' => [[
                         'type'       => 'CARD',

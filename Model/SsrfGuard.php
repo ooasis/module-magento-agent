@@ -4,17 +4,29 @@ declare(strict_types=1);
 
 namespace Ucp\Agent\Model;
 
+use Laminas\Uri\UriFactory;
+
 /**
  * Guards outbound requests to attacker-influenced URLs (platform profile
  * fetches, order webhooks) against SSRF into private/internal networks.
  */
 class SsrfGuard
 {
-    public static function isPublicUrl(string $url): bool
+    /**
+     * Whether the URL is http(s) and resolves to a public (non-private, non-reserved) IP address.
+     *
+     * @param string $url
+     * @return bool
+     */
+    public function isPublicUrl(string $url): bool
     {
-        $parts = parse_url($url);
-        $scheme = strtolower($parts['scheme'] ?? '');
-        $host = $parts['host'] ?? '';
+        try {
+            $uri = UriFactory::factory($url);
+        } catch (\Throwable) {
+            return false;
+        }
+        $scheme = strtolower((string) $uri->getScheme());
+        $host = (string) $uri->getHost();
         if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
             return false;
         }
@@ -23,7 +35,7 @@ class SsrfGuard
         } else {
             $ip = gethostbyname($host);
             if ($ip === $host) {
-                return false; // unresolvable (also rejects bracketed IPv6 literals)
+                return false; // unresolvable
             }
         }
         // ponytail: resolve-then-fetch leaves a DNS-rebinding window; pin the

@@ -28,6 +28,9 @@ class Router implements RouterInterface
      * Rewrites matching paths to the standard "ucp" front-name route and
      * returns null so the standard router dispatches them — returning a
      * Forward here would re-enter this router on every match iteration.
+     *
+     * @param RequestInterface $request
+     * @return ActionInterface|null
      */
     public function match(RequestInterface $request): ?ActionInterface
     {
@@ -40,6 +43,11 @@ class Router implements RouterInterface
     }
 
     /**
+     * Resolve a UCP path and HTTP method to a controller/action pair, capturing path ids.
+     *
+     * @param string $path
+     * @param string $method
+     * @param RequestInterface $request
      * @return array{0: string, 1: string}|null [controller, action]
      */
     private function resolve(string $path, string $method, RequestInterface $request): ?array

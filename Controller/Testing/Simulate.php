@@ -20,6 +20,14 @@ use Ucp\Agent\Model\Orders;
  */
 class Simulate implements HttpPostActionInterface, CsrfAwareActionInterface
 {
+    /**
+     * Inject simulation endpoint dependencies.
+     *
+     * @param JsonFactory $jsonFactory
+     * @param HttpRequest $request
+     * @param Config $config
+     * @param Orders $orders
+     */
     public function __construct(
         private readonly JsonFactory $jsonFactory,
         private readonly HttpRequest $request,
@@ -28,6 +36,11 @@ class Simulate implements HttpPostActionInterface, CsrfAwareActionInterface
     ) {
     }
 
+    /**
+     * Simulate shipping for an order when the Simulation-Secret header matches.
+     *
+     * @return Json
+     */
     public function execute(): Json
     {
         $result = $this->jsonFactory->create();
@@ -42,11 +55,23 @@ class Simulate implements HttpPostActionInterface, CsrfAwareActionInterface
         return $result->setHttpResponseCode($status)->setData($body);
     }
 
+    /**
+     * Never raise a CSRF validation exception — this hook is secret-gated, not session-based.
+     *
+     * @param RequestInterface $request
+     * @return InvalidRequestException|null
+     */
     public function createCsrfValidationException(RequestInterface $request): ?InvalidRequestException
     {
         return null;
     }
 
+    /**
+     * Always pass CSRF validation — this hook is secret-gated, not session-based.
+     *
+     * @param RequestInterface $request
+     * @return bool|null
+     */
     public function validateForCsrf(RequestInterface $request): ?bool
     {
         return true;

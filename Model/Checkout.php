@@ -28,6 +28,28 @@ use Magento\Store\Model\StoreManagerInterface;
  */
 class Checkout
 {
+    /**
+     * Wire session storage, protocol services, and Magento commerce dependencies.
+     *
+     * @param SessionStore $sessions
+     * @param Profile $profile
+     * @param Payments $payments
+     * @param Orders $orders
+     * @param ProductRepositoryInterface $productRepository
+     * @param StockRegistryInterface $stockRegistry
+     * @param CustomerRepositoryInterface $customerRepository
+     * @param ScopeConfigInterface $scopeConfig
+     * @param StoreManagerInterface $storeManager
+     * @param IdentityGeneratorInterface $identity
+     * @param CouponFactory $couponFactory
+     * @param CouponResource $couponResource
+     * @param RuleRepositoryInterface $ruleRepository
+     * @param CartManagementInterface $cartManagement
+     * @param \Magento\Quote\Model\QuoteManagement $quoteManagement
+     * @param CartRepositoryInterface $cartRepository
+     * @param OrderRepositoryInterface $orderRepository
+     * @param RegionFactory $regionFactory
+     */
     public function __construct(
         private readonly SessionStore $sessions,
         private readonly Profile $profile,
@@ -52,6 +74,12 @@ class Checkout
 
     // -- storage ------------------------------------------------------------
 
+    /**
+     * Load a checkout session document or fail with 404.
+     *
+     * @param string $id
+     * @return array
+     */
     public function load(string $id): array
     {
         $doc = $this->sessions->get($id);
@@ -61,6 +89,12 @@ class Checkout
         return $doc;
     }
 
+    /**
+     * Persist a session document under its id.
+     *
+     * @param array $doc
+     * @return void
+     */
     public function save(array $doc): void
     {
         $this->sessions->save($doc['id'], $doc);
@@ -68,6 +102,13 @@ class Checkout
 
     // -- endpoints ------------------------------------------------------------
 
+    /**
+     * Create a new checkout session document from the request body.
+     *
+     * @param array $body
+     * @param string $ucpAgent
+     * @return array
+     */
     public function create(array $body, string $ucpAgent): array
     {
         $doc = [
@@ -82,11 +123,17 @@ class Checkout
             $doc['buyer'] = $body['buyer'];
         }
         $doc['line_items'] = array_map(
-            fn($li) => ['id' => $this->identity->generateId(), 'item' => ['id' => $li['item']['id'] ?? ''], 'quantity' => (int) ($li['quantity'] ?? 1)],
+            fn($li) => [
+                'id'       => $this->identity->generateId(),
+                'item'     => ['id' => $li['item']['id'] ?? ''],
+                'quantity' => (int) ($li['quantity'] ?? 1),
+            ],
             array_values($body['line_items'] ?? [])
         );
         if (!empty($body['fulfillment']['methods'])) {
-            $doc['fulfillment'] = ['methods' => array_map([$this, 'normalizeMethod'], array_values($body['fulfillment']['methods']))];
+            $doc['fulfillment'] = [
+                'methods' => array_map([$this, 'normalizeMethod'], array_values($body['fulfillment']['methods'])),
+            ];
         }
         if (!empty($body['discounts']['codes'])) {
             $doc['discounts'] = ['codes' => array_values($body['discounts']['codes'])];
@@ -98,13 +145,25 @@ class Checkout
         return $doc;
     }
 
+    /**
+     * Apply partial updates to a session and recalculate it.
+     *
+     * @param string $id
+     * @param array $body
+     * @param string $ucpAgent
+     * @return array
+     */
     public function update(string $id, array $body, string $ucpAgent): array
     {
         $doc = $this->load($id);
         $this->assertModifiable($doc);
         if (isset($body['line_items'])) {
             $doc['line_items'] = array_map(
-                fn($li) => ['id' => $li['id'] ?? $this->identity->generateId(), 'item' => ['id' => $li['item']['id'] ?? ''], 'quantity' => (int) ($li['quantity'] ?? 1)],
+                fn($li) => [
+                    'id'       => $li['id'] ?? $this->identity->generateId(),
+                    'item'     => ['id' => $li['item']['id'] ?? ''],
+                    'quantity' => (int) ($li['quantity'] ?? 1),
+                ],
                 array_values($body['line_items'])
             );
         }
@@ -115,7 +174,10 @@ class Checkout
             $doc['payment'] = ['instruments' => $this->stripCredentials($body['payment']['instruments'] ?? [])];
         }
         if (isset($body['fulfillment'])) {
-            $doc['fulfillment'] = $this->mergeFulfillment($doc['fulfillment'] ?? ['methods' => []], $body['fulfillment']);
+            $doc['fulfillment'] = $this->mergeFulfillment(
+                $doc['fulfillment'] ?? ['methods' => []],
+                $body['fulfillment']
+            );
         }
         if (isset($body['discounts'])) {
             $doc['discounts'] = ['codes' => array_values($body['discounts']['codes'] ?? [])];
@@ -127,6 +189,12 @@ class Checkout
         return $doc;
     }
 
+    /**
+     * Mark a session as canceled.
+     *
+     * @param string $id
+     * @return array
+     */
     public function cancel(string $id): array
     {
         $doc = $this->load($id);
@@ -136,17 +204,32 @@ class Checkout
         return $doc;
     }
 
+    /**
+     * Charge the payment, place the Magento order, and mark the session completed.
+     *
+     * @param string $id
+     * @param array $body
+     * @return array
+     */
     public function complete(string $id, array $body): array
     {
         $doc = $this->load($id);
         $this->assertModifiable($doc);
         if (!$this->isCompletable($doc)) {
-            throw new UcpError(400, 'INVALID_REQUEST',
-                'Fulfillment address and option must be selected before completion', 'requires_buyer_input');
+            throw new UcpError(
+                400,
+                'INVALID_REQUEST',
+                'Fulfillment address and option must be selected before completion',
+                'requires_buyer_input'
+            );
         }
         $instrument = $body['payment']['instruments'][0] ?? null;
         if (!$instrument || empty($instrument['handler_id']) || empty($instrument['credential'])) {
-            throw new UcpError(400, 'INVALID_REQUEST', 'A payment instrument with handler_id and credential is required');
+            throw new UcpError(
+                400,
+                'INVALID_REQUEST',
+                'A payment instrument with handler_id and credential is required'
+            );
         }
         // Re-check stock before charging so payment isn't taken for unfillable items.
         foreach ($doc['line_items'] as $li) {
@@ -171,14 +254,29 @@ class Checkout
         return $doc;
     }
 
+    /**
+     * Reject modification of completed or canceled sessions.
+     *
+     * @param array $doc
+     * @return void
+     */
     private function assertModifiable(array $doc): void
     {
         if (in_array($doc['status'], ['completed', 'canceled'], true)) {
-            throw new UcpError(409, 'CHECKOUT_NOT_MODIFIABLE', 'Checkout is ' . $doc['status'] . ' and cannot be modified');
+            throw new UcpError(
+                409,
+                'CHECKOUT_NOT_MODIFIABLE',
+                'Checkout is ' . $doc['status'] . ' and cannot be modified'
+            );
         }
     }
 
-    /** Spec: payment credentials must never be echoed back or persisted. */
+    /**
+     * Spec: payment credentials must never be echoed back or persisted.
+     *
+     * @param array $instruments
+     * @return array
+     */
     private function stripCredentials(array $instruments): array
     {
         return array_map(function ($i) {
@@ -189,6 +287,12 @@ class Checkout
 
     // -- recalculation pipeline ----------------------------------------------
 
+    /**
+     * Load a product by SKU or fail with INVALID_REQUEST.
+     *
+     * @param string $itemId
+     * @return ProductInterface
+     */
     public function product(string $itemId): ProductInterface
     {
         try {
@@ -198,6 +302,12 @@ class Checkout
         }
     }
 
+    /**
+     * Recompute line items, fulfillment options, discounts, and totals in place.
+     *
+     * @param array $doc
+     * @return void
+     */
     public function recalculate(array &$doc): void
     {
         $subtotal = 0;
@@ -210,7 +320,10 @@ class Checkout
             $price = (int) round(((float) $product->getPrice()) * 100);
             $li['item'] = ['id' => $li['item']['id'], 'title' => $product->getName(), 'price' => $price];
             $lineTotal = $price * $li['quantity'];
-            $li['totals'] = [['type' => 'subtotal', 'amount' => $lineTotal], ['type' => 'total', 'amount' => $lineTotal]];
+            $li['totals'] = [
+                ['type' => 'subtotal', 'amount' => $lineTotal],
+                ['type' => 'total', 'amount' => $lineTotal],
+            ];
             $subtotal += $lineTotal;
         }
         unset($li);
@@ -265,12 +378,19 @@ class Checkout
         }
 
         $totals[] = ['type' => 'total', 'amount' => array_sum(array_map(
-            fn($t) => $t['type'] === 'total' ? 0 : $t['amount'], $totals))];
+            fn($t) => $t['type'] === 'total' ? 0 : $t['amount'],
+            $totals
+        ))];
         $doc['totals'] = $totals;
         $doc['status'] = $this->isCompletable($doc) ? 'ready_for_complete' : 'incomplete';
     }
 
-    /** @return array{0: string, 1: string, 2: bool, 3: float}|null [code, title, isPercent, amount] */
+    /**
+     * Resolve a coupon code to its sales rule data, or null if unknown.
+     *
+     * @param string $code
+     * @return array{0: string, 1: string, 2: bool, 3: float}|null [code, title, isPercent, amount]
+     */
     private function ruleForCoupon(string $code): ?array
     {
         $coupon = $this->couponFactory->create();
@@ -291,6 +411,12 @@ class Checkout
         ];
     }
 
+    /**
+     * Whether a fulfillment destination and option have been selected for completion.
+     *
+     * @param array $doc
+     * @return bool
+     */
     public function isCompletable(array $doc): bool
     {
         if (empty($doc['line_items'])) {
@@ -309,6 +435,12 @@ class Checkout
         return false;
     }
 
+    /**
+     * Extract the 'total' amount from a totals list.
+     *
+     * @param array $totals
+     * @return int
+     */
     private function totalOf(array $totals): int
     {
         foreach ($totals as $t) {
@@ -321,6 +453,12 @@ class Checkout
 
     // -- fulfillment ----------------------------------------------------------
 
+    /**
+     * Normalize an incoming fulfillment method to the response shape.
+     *
+     * @param array $m
+     * @return array
+     */
     private function normalizeMethod(array $m): array
     {
         $method = [
@@ -342,7 +480,12 @@ class Checkout
         return $method;
     }
 
-    /** Accept SDK aliases (locality/region) and emit the response shape. */
+    /**
+     * Accept SDK aliases (locality/region) and emit the response shape.
+     *
+     * @param array $d
+     * @return array
+     */
     private function normalizeDestination(array $d): array
     {
         $out = [
@@ -362,7 +505,13 @@ class Checkout
         return $out;
     }
 
-    /** Hierarchical merge per the spec: match methods by id, replace-if-sent per field. */
+    /**
+     * Hierarchical merge per the spec: match methods by id, replace-if-sent per field.
+     *
+     * @param array $existing
+     * @param array $incoming
+     * @return array
+     */
     private function mergeFulfillment(array $existing, array $incoming): array
     {
         $result = ['methods' => []];
@@ -401,6 +550,10 @@ class Checkout
      * ponytail: config-read carriers only (flat per-order rate + free-shipping
      * threshold) — swap to quote-backed collectShippingRates() when real
      * carriers (UPS, table rates) are needed.
+     *
+     * @param array $method
+     * @param int $subtotal
+     * @return void
      */
     private function recomputeOptions(array &$method, int $subtotal): void
     {
@@ -450,17 +603,34 @@ class Checkout
         unset($group);
     }
 
+    /**
+     * Read a boolean carrier config flag.
+     *
+     * @param string $path
+     * @return bool
+     */
     private function carrierFlag(string $path): bool
     {
         return $this->scopeConfig->isSetFlag($path, ScopeInterface::SCOPE_STORE);
     }
 
+    /**
+     * Read a raw carrier config value.
+     *
+     * @param string $path
+     * @return mixed
+     */
     private function carrierValue(string $path): mixed
     {
         return $this->scopeConfig->getValue($path, ScopeInterface::SCOPE_STORE);
     }
 
-    /** Known-customer address injection: Magento customer matched by buyer email. */
+    /**
+     * Known-customer address injection: Magento customer matched by buyer email.
+     *
+     * @param array $doc
+     * @return void
+     */
     private function injectKnownAddresses(array &$doc): void
     {
         $email = $doc['buyer']['email'] ?? null;
@@ -497,23 +667,41 @@ class Checkout
                     $method['destinations'] = array_values($stored);
                 }
             } else {
-                // Content-duplicate addresses adopt the stored id.
-                foreach ($method['destinations'] as &$d) {
-                    foreach ($stored as $s) {
-                        if ($s['street_address'] === $d['street_address'] && $s['postal_code'] === $d['postal_code']) {
-                            if (($method['selected_destination_id'] ?? null) === $d['id']) {
-                                $method['selected_destination_id'] = $s['id'];
-                            }
-                            $d['id'] = $s['id'];
-                        }
-                    }
-                }
-                unset($d);
+                $this->adoptStoredAddressIds($method, $stored);
             }
         }
         unset($method);
     }
 
+    /**
+     * Content-duplicate destinations adopt the stored customer address id.
+     *
+     * @param array $method
+     * @param array $stored
+     * @return void
+     */
+    private function adoptStoredAddressIds(array &$method, array $stored): void
+    {
+        foreach ($method['destinations'] as &$d) {
+            foreach ($stored as $s) {
+                if ($s['street_address'] === $d['street_address'] && $s['postal_code'] === $d['postal_code']) {
+                    if (($method['selected_destination_id'] ?? null) === $d['id']) {
+                        $method['selected_destination_id'] = $s['id'];
+                    }
+                    $d['id'] = $s['id'];
+                }
+            }
+        }
+        unset($d);
+    }
+
+    /**
+     * Attach the webhook URL discovered from the agent's UCP platform profile.
+     *
+     * @param array $doc
+     * @param string $ucpAgent
+     * @return void
+     */
     private function attachWebhookUrl(array &$doc, string $ucpAgent): void
     {
         $url = $this->profile->webhookUrlFromProfile($this->profile->fetchPlatformProfile($ucpAgent));
@@ -522,7 +710,12 @@ class Checkout
         }
     }
 
-    /** Returns [selected destination array|null, selected option id|null, option title|null, amount]. */
+    /**
+     * Returns [selected destination array|null, selected option id|null, option title|null, amount].
+     *
+     * @param array $doc
+     * @return array
+     */
     public function selectedFulfillment(array $doc): array
     {
         foreach ($doc['fulfillment']['methods'] ?? [] as $method) {
@@ -548,9 +741,21 @@ class Checkout
 
     // -- Magento order creation --------------------------------------------
 
-    /** Returns the Magento order increment id. */
-    private function createMagentoOrder(array $doc, array $instrument, string $orderUuid, ?string $transactionId): string
-    {
+    /**
+     * Place a real Magento order through the quote pipeline.
+     *
+     * @param array $doc
+     * @param array $instrument
+     * @param string $orderUuid
+     * @param string|null $transactionId
+     * @return string the Magento order increment id
+     */
+    private function createMagentoOrder(
+        array $doc,
+        array $instrument,
+        string $orderUuid,
+        ?string $transactionId
+    ): string {
         $cartId = (int) $this->cartManagement->createEmptyCart();
         $quote = $this->cartRepository->get($cartId);
         $quote->setStoreId((int) $this->storeManager->getStore()->getId());
@@ -603,6 +808,13 @@ class Checkout
         return (string) $order->getIncrementId();
     }
 
+    /**
+     * Map the selected destination (or buyer fallbacks) to Magento quote address data.
+     *
+     * @param array $doc
+     * @param array|null $dest
+     * @return array
+     */
     private function quoteAddressData(array $doc, ?array $dest): array
     {
         $src = $dest ?? [];

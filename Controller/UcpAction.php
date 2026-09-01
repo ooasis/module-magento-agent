@@ -23,6 +23,13 @@ abstract class UcpAction implements CsrfAwareActionInterface
     /** Request param carrying the resource id, or null for create ops. */
     protected const ID_PARAM = 'id';
 
+    /**
+     * Inject shared endpoint dependencies.
+     *
+     * @param JsonFactory $jsonFactory
+     * @param HttpRequest $request
+     * @param Dispatcher $dispatcher
+     */
     public function __construct(
         protected readonly JsonFactory $jsonFactory,
         protected readonly HttpRequest $request,
@@ -30,6 +37,11 @@ abstract class UcpAction implements CsrfAwareActionInterface
     ) {
     }
 
+    /**
+     * Dispatch the operation named by static::OP and return its JSON result.
+     *
+     * @return Json
+     */
     public function execute(): Json
     {
         $id = static::ID_PARAM ? ($this->request->getParam(static::ID_PARAM) ?: null) : null;
@@ -37,11 +49,23 @@ abstract class UcpAction implements CsrfAwareActionInterface
         return $this->jsonFactory->create()->setHttpResponseCode($status)->setData($body);
     }
 
+    /**
+     * Never raise a CSRF validation exception for signed agent requests.
+     *
+     * @param RequestInterface $request
+     * @return InvalidRequestException|null
+     */
     public function createCsrfValidationException(RequestInterface $request): ?InvalidRequestException
     {
         return null;
     }
 
+    /**
+     * Always pass CSRF validation for signed agent requests.
+     *
+     * @param RequestInterface $request
+     * @return bool|null
+     */
     public function validateForCsrf(RequestInterface $request): ?bool
     {
         return true;
