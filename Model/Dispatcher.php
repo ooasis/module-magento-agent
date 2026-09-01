@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Ucp\Agent\Model;
 
 use Magento\Framework\App\Request\Http as HttpRequest;
-use Ucp\Agent\Rfc9421\SignatureException;
-use function Ucp\Agent\Rfc9421\verify_rest_request;
+use Ucp\Agent\Lib\Rfc9421;
+use Ucp\Agent\Lib\SignatureException;
 
 /**
  * Request pipeline for every UCP endpoint: version negotiation, RFC 9421
@@ -138,7 +138,7 @@ class Dispatcher
         }
         $uriParts = parse_url($request->getRequestUri()) ?: [];
         try {
-            verify_rest_request([
+            Rfc9421::verifyRestRequest([
                 'method'    => $request->getMethod(),
                 'authority' => $request->getHttpHost(),
                 'path'      => $uriParts['path'] ?? '/',

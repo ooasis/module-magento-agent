@@ -11,8 +11,7 @@
     },
     "autoload": {
         "files": [
-            "registration.php",
-            "Lib/rfc9421.php"
+            "registration.php"
         ],
         "psr-4": {
             "Ucp\\Agent\\": ""

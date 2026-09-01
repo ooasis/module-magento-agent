@@ -7,9 +7,7 @@ namespace Ucp\Agent\Model;
 use Magento\Framework\DataObject\IdentityGeneratorInterface;
 use Magento\Framework\FlagManager;
 use Magento\Framework\HTTP\ClientFactory;
-use function Ucp\Agent\Rfc9421\content_digest;
-use function Ucp\Agent\Rfc9421\sign_base;
-use function Ucp\Agent\Rfc9421\signature_base;
+use Ucp\Agent\Lib\Rfc9421;
 
 /**
  * UCP order entities: build from a completed checkout, store, replace (PUT),
@@ -203,14 +201,14 @@ class Orders
         $authority = ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '');
         $path = $parts['path'] ?? '/';
         $ucpAgent = 'profile="' . $this->profile->baseUrl() . '/.well-known/ucp"';
-        $digest = content_digest($body);
+        $digest = Rfc9421::contentDigest($body);
 
         $key = $this->profile->privateKey();
         $kid = $this->profile->publicJwk()['kid'];
         $components = ['@method', '@authority', '@path', 'content-digest', 'content-type',
                        'ucp-agent', 'webhook-id', 'webhook-timestamp', 'x-event-type'];
         $params = ';keyid="' . $kid . '"';
-        $base = signature_base($components,
+        $base = Rfc9421::signatureBase($components,
             ['method' => 'POST', 'authority' => $authority, 'path' => $path],
             [
                 'content-digest'    => $digest,
@@ -231,7 +229,7 @@ class Orders
             'UCP-Agent'         => $ucpAgent,
             'Content-Digest'    => $digest,
             'Signature-Input'   => "sig1=($list)$params",
-            'Signature'         => 'sig1=:' . base64_encode(sign_base($base, $key)) . ':',
+            'Signature'         => 'sig1=:' . base64_encode(Rfc9421::signBase($base, $key)) . ':',
         ];
 
         for ($attempt = 0, $delay = 500000; $attempt < 3; $attempt++, $delay *= 2) {

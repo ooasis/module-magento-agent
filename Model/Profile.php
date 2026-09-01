@@ -7,8 +7,7 @@ namespace Ucp\Agent\Model;
 use Magento\Framework\App\CacheInterface;
 use Magento\Framework\HTTP\ClientFactory;
 use Magento\Store\Model\StoreManagerInterface;
-use function Ucp\Agent\Rfc9421\b64url_encode;
-use function Ucp\Agent\Rfc9421\ec_pem_to_jwk;
+use Ucp\Agent\Lib\Rfc9421;
 
 /**
  * Merchant UCP profile: signing keys, capability declarations, and the
@@ -43,10 +42,10 @@ class Profile
         }
         $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
         openssl_pkey_export($key, $pem);
-        $jwk = ec_pem_to_jwk($key, '');
+        $jwk = Rfc9421::ecPemToJwk($key, '');
         // kid = RFC 7638 thumbprint (lexicographic members crv,kty,x,y)
         $thumb = ['crv' => $jwk['crv'], 'kty' => $jwk['kty'], 'x' => $jwk['x'], 'y' => $jwk['y']];
-        $jwk['kid'] = b64url_encode(hash('sha256', json_encode($thumb, JSON_UNESCAPED_SLASHES), true));
+        $jwk['kid'] = Rfc9421::b64urlEncode(hash('sha256', json_encode($thumb, JSON_UNESCAPED_SLASHES), true));
         $this->config->saveSigningKey($pem, $jwk);
     }
 
