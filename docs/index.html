@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UCP Agent for Magento — User Guide</title>
+<style>
+  @page { size: letter; margin: 22mm 20mm; }
+  body { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10.5pt; line-height: 1.55; color: #1a1a1a; max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 24pt; margin: 0 0 4px; }
+  h2 { font-size: 15pt; margin-top: 28px; border-bottom: 2px solid #e05d2d; padding-bottom: 4px; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin-top: 18px; page-break-after: avoid; }
+  .subtitle { color: #555; font-size: 12pt; margin-bottom: 2px; }
+  .meta { color: #777; font-size: 9.5pt; margin-bottom: 30px; }
+  code, pre { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9pt; background: #f5f5f5; border-radius: 3px; }
+  code { padding: 1px 4px; }
+  pre { padding: 10px 12px; overflow-x: auto; page-break-inside: avoid; border: 1px solid #e5e5e5; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; page-break-inside: avoid; }
+  th, td { border: 1px solid #ccc; padding: 6px 9px; text-align: left; vertical-align: top; font-size: 9.5pt; }
+  th { background: #f0f0f0; }
+  .note { background: #fff7ee; border-left: 3px solid #e05d2d; padding: 8px 12px; margin: 12px 0; page-break-inside: avoid; }
+  .cover { margin-bottom: 36px; }
+  a { color: #0b62a4; text-decoration: none; }
+  ol li, ul li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>UCP Agent for Magento</h1>
+  <div class="subtitle">User Guide — Universal Commerce Protocol endpoints for Magento Open Source &amp; Adobe Commerce</div>
+  <div class="meta">
+    Version 0.1.3 · September 2026 · Package <code>ooasis/module-magento-agent</code><br>
+    Documentation &amp; source: <a href="https://github.com/ooasis/module-magento-agent">github.com/ooasis/module-magento-agent</a><br>
+    <a href="ucp-agent-magento-user-guide.pdf">Download this guide as PDF</a>
+  </div>
+</div>
+
+<h2>1. Overview</h2>
+<p>UCP Agent makes your Magento store buyable by AI shopping agents. Once enabled, your
+store publishes a <em>Universal Commerce Protocol</em> (UCP) business profile at
+<code>/.well-known/ucp</code> and serves the UCP shopping API: agents can price products,
+build checkout sessions, apply your existing coupon codes, select shipping, complete
+payment, and receive signed order-status webhooks.</p>
+<p>The extension is entirely self-hosted. No data is routed through the developer or any
+third-party service; the only outbound calls are payment processing to your own Stripe
+account (if configured) and the profile/webhook exchanges with the agent platform that is
+making a purchase, as defined by the UCP specification.</p>
+<p>Completed agent checkouts become <strong>real Magento orders</strong> in Sales → Orders,
+placed under a dedicated “UCP Agent Payment” method, so your existing fulfillment,
+invoicing, and reporting workflows are unchanged.</p>
+
+<h2>2. Requirements</h2>
+<ul>
+  <li>Magento Open Source 2.4.6 or later (tested on 2.4.7). Adobe Commerce should work but is not yet certified.</li>
+  <li>PHP 8.1, 8.2, or 8.3 with the <code>openssl</code> and <code>sodium</code> extensions (both standard).</li>
+  <li>HTTPS on your storefront (agents require it in practice).</li>
+  <li>Optional, for unattended agent payments: a Stripe account.</li>
+</ul>
+
+<h2>3. Installation</h2>
+<pre>composer require ooasis/module-magento-agent
+bin/magento module:enable Ucp_Agent
+bin/magento setup:upgrade
+bin/magento cache:flush</pre>
+<p>In production mode also run <code>bin/magento setup:di:compile</code> and redeploy static
+content as part of your usual release procedure. The module adds two database tables
+(<code>ucp_agent_session</code>, <code>ucp_agent_idempotency</code>) and no cron jobs.</p>
+
+<h2>4. Configuration</h2>
+<p>Go to <strong>Stores → Configuration → Services → UCP Agent</strong>. All settings are
+store-view scoped.</p>
+
+<h3>General</h3>
+<table>
+  <tr><th>Setting</th><th>Default</th><th>Description</th></tr>
+  <tr><td>Enable UCP Endpoints</td><td>No</td><td>Master switch. While disabled, every UCP
+  endpoint (including <code>/.well-known/ucp</code>) returns 404. On first enablement the
+  module generates an ES256 signing key pair automatically and stores the private key
+  encrypted with your Magento crypt key.</td></tr>
+  <tr><td>Require Signed Requests</td><td>No</td><td>Strict mode. When enabled, requests
+  without an RFC&nbsp;9421 signature are rejected with 401. When disabled, signed requests
+  are still fully verified — unsigned ones are merely allowed through, as the UCP
+  specification permits.</td></tr>
+  <tr><td>Simulation Secret</td><td>empty</td><td><strong>Test environments only.</strong>
+  Setting a value activates test mode: the mock payment handler is advertised and accepted,
+  and the <code>/testing/simulate-shipping</code> hook used by the UCP conformance suite is
+  enabled (gated by this secret). Leave empty in production.</td></tr>
+</table>
+
+<h3>Stripe (agent payments)</h3>
+<table>
+  <tr><th>Setting</th><th>Description</th></tr>
+  <tr><td>Secret Key</td><td>Your Stripe secret key (<code>sk_live_…</code> or
+  <code>sk_test_…</code>). When present, the Google&nbsp;Pay (via Stripe) payment handler is
+  advertised to agents and charges are processed as Stripe PaymentIntents on your account.
+  Stored encrypted.</td></tr>
+  <tr><td>Publishable Key</td><td>Your Stripe publishable key; included in the handler
+  configuration agents use to tokenize Google&nbsp;Pay instruments for your gateway.</td></tr>
+</table>
+<div class="note">Without Stripe keys the store is still fully agent-visible: agents can
+build and price checkouts, and payment simply is not offered unattended. Payment
+credentials supplied by agents are never stored and never echoed back in API responses.</div>
+
+<h2>5. Verifying your setup</h2>
+<p>After enabling, fetch your profile from any terminal:</p>
+<pre>curl https://your-store.example/.well-known/ucp</pre>
+<p>You should see a JSON document with <code>ucp.version</code>, a
+<code>dev.ucp.shopping</code> service entry pointing at
+<code>https://your-store.example/ucp</code>, five capabilities (checkout, order, discount,
+fulfillment, buyer_consent), your payment handlers, and your published signing keys.
+That document is exactly what agent platforms read to discover your store.</p>
+
+<h2>6. How an agent purchase works</h2>
+<ol>
+  <li>The agent reads <code>/.well-known/ucp</code> and opens a checkout session
+  (<code>POST /ucp/checkout-sessions</code>) with items identified by <strong>SKU</strong>.</li>
+  <li>The module prices the session from your live catalog (price, stock), applies any
+  coupon codes against your cart price rules, and computes shipping options from your
+  enabled carriers once the agent supplies a destination.</li>
+  <li>The agent selects a shipping option; the session becomes
+  <code>ready_for_complete</code>.</li>
+  <li>On completion the module charges the payment instrument (e.g. Google&nbsp;Pay via
+  your Stripe account), places a real Magento order as a guest checkout, and returns the
+  order reference to the agent.</li>
+  <li>Order status changes are pushed to the agent platform as cryptographically signed
+  webhooks containing the full order entity.</li>
+</ol>
+<p>In the admin, agent orders look like any other order. Each carries a status-history
+comment identifying the UCP checkout and, for Stripe payments, the transaction id.</p>
+
+<h3>Product coverage</h3>
+<p>Simple and virtual products are supported directly; configurable products are
+purchasable through their child SKUs; grouped products through their component simples.
+Bundle and downloadable products are not exposed to agents in this release.</p>
+
+<h3>Discounts</h3>
+<p>Agents may submit coupon codes from your existing cart price rules
+(percent-of-cart and fixed-amount actions). Codes are matched case-insensitively;
+unknown codes are ignored rather than treated as errors, per the specification.</p>
+
+<h2>7. Security model</h2>
+<ul>
+  <li><strong>Disabled by default.</strong> Nothing is exposed until you enable it per store view.</li>
+  <li><strong>RFC 9421 HTTP Message Signatures.</strong> Signed requests are verified
+  against the signing keys published in the requesting platform's own UCP profile
+  (ES256 baseline, ES384 and Ed25519 also supported; Content-Digest per RFC 9530).
+  Enable “Require Signed Requests” to reject unsigned traffic outright.</li>
+  <li><strong>Merchant signing keys</strong> are generated locally on first enablement
+  (never transmitted anywhere), stored encrypted, and published as public JWKs with
+  RFC 7638 thumbprint key ids.</li>
+  <li><strong>Idempotency.</strong> Mutating endpoints require an <code>Idempotency-Key</code>
+  header; retries replay the stored response and conflicting reuse returns 409.</li>
+  <li><strong>Outbound protections.</strong> Profile fetches and webhook deliveries refuse
+  private and internal network addresses.</li>
+  <li><strong>Payment hygiene.</strong> Credentials are used once for the charge and never
+  persisted; the mock handler cannot be used unless test mode is explicitly configured.</li>
+</ul>
+
+<h2>8. Multi-store behavior</h2>
+<p>The profile, catalog prices, currency, and checkout math follow whichever store view the
+request's URL resolves to — standard Magento store resolution. Enable the module only on
+the store views you want agent-visible. One signing key pair serves the installation.</p>
+
+<h2>9. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause / fix</th></tr>
+  <tr><td><code>/.well-known/ucp</code> returns 404</td><td>Module not enabled for that
+  store view, or config cache stale — check the toggle and run
+  <code>bin/magento cache:flush</code>.</td></tr>
+  <tr><td>Checkout completion fails with “Product … not available”</td><td>Stock indexes
+  out of date — run <code>bin/magento indexer:reindex</code>.</td></tr>
+  <tr><td>Agents see no shipping options</td><td>The flat-rate and/or free-shipping
+  carriers must be enabled (Stores → Configuration → Sales → Delivery Methods). This
+  release computes agent-facing options from those two carriers.</td></tr>
+  <tr><td>Payment declined with “Stripe is not configured”</td><td>An agent attempted
+  unattended payment without Stripe keys present — add keys under UCP Agent → Stripe, or
+  expect agents to fall back to their platform's escalation flow.</td></tr>
+  <tr><td>401 <code>signature_missing</code></td><td>Strict mode is on and the caller sent
+  an unsigned request. Disable strict mode if you intend to accept unsigned traffic.</td></tr>
+  <tr><td>409 <code>IDEMPOTENCY_CONFLICT</code></td><td>Expected behavior: an
+  <code>Idempotency-Key</code> was reused with a different request body.</td></tr>
+</table>
+
+<h2>10. Uninstalling</h2>
+<pre>bin/magento module:disable Ucp_Agent
+composer remove ooasis/module-magento-agent
+bin/magento setup:upgrade</pre>
+<p>Orders created by agents are ordinary Magento orders and remain intact. The
+<code>ucp_agent_*</code> tables may be dropped manually if you want a complete cleanup.</p>
+
+<h2>11. Support &amp; privacy</h2>
+<p>Issues and questions: <a href="https://github.com/ooasis/module-magento-agent/issues">github.com/ooasis/module-magento-agent/issues</a><br>
+Privacy policy: <a href="https://github.com/ooasis/module-magento-agent/blob/main/PRIVACY.md">github.com/ooasis/module-magento-agent/blob/main/PRIVACY.md</a><br>
+License: MIT</p>
+
+</body>
+</html>

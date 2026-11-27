@@ -86,6 +86,14 @@ the REST paths don't fit webapi routing.
 The same protocol core (verifier, state machine, dual UCP+ACP support) ships
 for WooCommerce as **UCP/ACP Agent for WooCommerce**.
 
+## User guide
+
+`docs/index.html` is the user guide published at https://ucp-magento.iggul.com/.
+
+It is **not** wired to that host: the Cloudflare Pages project `ucp-magento-docs`
+is a direct upload, so editing this file does not republish. Re-upload, or point
+the project at this repo with `docs` as the output directory.
+
 ## License
 
 MIT
