@@ -3,6 +3,12 @@
     "description": "UCP agentic commerce endpoints for Magento 2 / Adobe Commerce — self-hosted, RFC 9421 signatures, real checkout sessions",
     "type": "magento2-module",
     "license": "MIT",
+    "homepage": "https://ucp-magento.iggul.com/",
+    "support": {
+        "docs": "https://ucp-magento.iggul.com/",
+        "email": "ucp@iggul.com",
+        "source": "https://github.com/ooasis/module-magento-agent"
+    },
     "require": {
         "php": "^8.1",
         "ext-json": "*",
